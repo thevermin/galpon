@@ -143,6 +143,8 @@
         { folder: 'Song_p_Pc', title: 'Canción de prueba', artist: 'Banda', arrangements: ['Lead', 'Rhythm', 'Bass'], warnings: [], error: '' },
         { folder: 'Otra_p_Pc', title: 'Otra', artist: '', arrangements: [], warnings: [], error: 'El audio está en formato WEM: desempaqueta otra vez con la opción «Decode audio» del toolkit para que quede en OGG' }] });
       case 'gameAddFolder': return ok();
+      case 'tabLoad': return ok(Object.assign(gameData(), { manifest: { title: 'Ruta 9', artist: 'Los del Galpón', stems: [{ id: 'full', file: 'stems/full.ogg' }] }, tab: null, editable: false, path: a.path }));
+      case 'tabSave': window.__lastSave = a; return ok({ path: '/Users/demo/Music/Galpon/Juego/' + (a.artist ? a.artist + ' - ' : '') + a.title + '.feedpak', copy: !!a.source });
       case 'gameOpen': gm.open = true; gm.pos = 0; gm.playing = false; gm.ended = false; return ok(gameData());
       case 'gameOpenLesson': gm.open = true; gm.pos = 0; gm.playing = false; gm.ended = false; gm.length = a.length; gm.events = null;
         return ok(Object.assign({}, a.data, { stems: [{ id: 'click', name: 'Click', enabled: true, gain: 1 }, { id: 'guitar', name: 'Guitarra guía', enabled: true, gain: 1 }], musicStart: 0, length: a.length }));
@@ -168,7 +170,7 @@
 
   G.mock = {
     call(cmd, a) {
-      if (cmd.startsWith('game') || cmd.startsWith('t3')) return gameMock(cmd, a);
+      if (cmd.startsWith('game') || cmd.startsWith('t3') || cmd.startsWith('tab')) return gameMock(cmd, a);
       const t = track(a.trackId || a.id);
       const c = t && t.clips.find((x) => x.id === a.clipId);
       switch (cmd) {

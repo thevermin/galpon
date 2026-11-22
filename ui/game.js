@@ -89,7 +89,8 @@
     document.body.classList.add('in-game');
     root.classList.remove('hidden');
     if (G.tick && G.tick.playing) G.call('stop');
-    if (play) renderPlay(); else if (store.get('tab', 'songs') === 'lessons' && G.Lessons) G.Lessons.show(root); else await showLibrary();
+    const tab = store.get('tab', 'songs');
+    if (play) renderPlay(); else if (tab === 'lessons' && G.Lessons) G.Lessons.show(root); else if (tab === 'editor' && G.Tabs) G.Tabs.show(root); else await showLibrary();
   };
   Game.showLibrary = () => { store.set('tab', 'songs'); return showLibrary(); };
   Game.root = () => ensureRoot();
@@ -97,10 +98,12 @@
   Game.tabs = function (which) {
     return el('div.seg.g-tabs', { role: 'group', 'aria-label': 'Juego' },
       el('button' + (which === 'songs' ? '.on' : ''), { 'aria-pressed': String(which === 'songs'), onclick: () => { if (which !== 'songs') { if (G.Lessons && G.Lessons.stopAll) G.Lessons.stopAll(); Game.showLibrary(); } } }, G.lang === 'en' ? 'Songs' : 'Canciones'),
-      el('button' + (which === 'lessons' ? '.on' : ''), { 'aria-pressed': String(which === 'lessons'), onclick: () => { if (which !== 'lessons') { store.set('tab', 'lessons'); G.Lessons.show(root); } } }, G.lang === 'en' ? 'Lessons' : 'Lecciones'));
+      el('button' + (which === 'lessons' ? '.on' : ''), { 'aria-pressed': String(which === 'lessons'), onclick: () => { if (which !== 'lessons') { store.set('tab', 'lessons'); G.Lessons.show(root); } } }, G.lang === 'en' ? 'Lessons' : 'Lecciones'),
+      el('button' + (which === 'editor' ? '.on' : ''), { 'aria-pressed': String(which === 'editor'), onclick: () => { if (which !== 'editor') { if (G.Lessons && G.Lessons.stopAll) G.Lessons.stopAll(); store.set('tab', 'editor'); G.Tabs.show(root); } } }, G.lang === 'en' ? 'Tab editor' : 'Editor de tabs'));
   };
   Game.leave = function () {
     if (play) G.call('gamePause');
+    if (G.Tabs && G.Tabs.active) { G.Tabs.leave(); G.Tabs.active = false; }
     if (G.Lessons && G.Lessons.stopAll) G.Lessons.stopAll();
     Game.active = false;
     document.body.classList.remove('in-game');
@@ -202,6 +205,7 @@
     }
     if (!list.children.length) list.append(el('p.note', { text: 'Esta canción no tiene partes de guitarra ni de bajo.' }));
     box.append(list);
+    box.append(el('button.btn.g-edit', { onclick: () => { store.set('tab', 'editor'); G.Tabs.edit(s.path); } }, 'Editar la tablatura'));
     if ((s.stems || []).length) box.append(el('p.note', { text: 'Audio: ' + s.stems.map(stemName).join(', ') }));
     return box;
   }
@@ -276,6 +280,7 @@
   // ------------------------------------------------------------------ opening a song
   let play = null;    // everything about the song being played
 
+  Game.openSong = (song, arrId) => { ensureRoot(); return openSong(song, arrId); };
   async function openSong(song, arrId) {
     stopDrawing();
     root.replaceChildren(el('div.g-loading', null, el('b', { text: song.title }), el('span', { text: 'Preparando el audio…' })));
@@ -1188,8 +1193,9 @@
     panel = null;
     await G.call('gameClose');
     const lesson = play && play.lesson;
+    const back = play && play.song && play.song.onClose;
     play = null;
-    if (lesson && G.Lessons) G.Lessons.backTo(lesson.lessonId); else showLibrary();
+    if (back) back(); else if (lesson && G.Lessons) G.Lessons.backTo(lesson.lessonId); else showLibrary();
   }
 
   // ------------------------------------------------------------------ clock: smooth position between ticks
@@ -2264,6 +2270,7 @@
 
   // ------------------------------------------------------------------ keys
   Game.onKey = function (e) {
+    if (!play && G.Tabs && G.Tabs.active && G.Tabs.onKey(e)) return;
     if (e.target.closest('input[type=search], input[type=text], input.text, select') && e.code !== 'Escape') return;
     if (!play) { if (e.key === 'Escape') Game.leave(); return; }
     const k = e.key.toLowerCase();

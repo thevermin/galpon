@@ -56,6 +56,7 @@
     C5: [[-1, 3, 5, 5, -1, -1], [0, 1, 3, 4, 0, 0]],
     D5: [[-1, 5, 7, 7, -1, -1], [0, 1, 3, 4, 0, 0]],
   };
+  G.CHORD_SHAPES = CHORDS;
   const SHAPE_EN = { '(chico)': '(small)', '(cejilla)': '(barre)', '(tríada)': '(triad)', '(6ª)': '(6th)' };
   const chordLabel = (name) => {
     const base = G.chordLabel ? G.chordLabel(name.replace(/ \(.*\)$/, '')) : name.replace(/ \(.*\)$/, '');

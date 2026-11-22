@@ -1146,6 +1146,7 @@
 "No encontré partes (XML de Rocksmith) en esta carpeta": "I didn't find any parts (Rocksmith XML) in this folder",
 "Agregar canciones ▾": "Add songs ▾",
 "sin copiar": "no copying",
+"Editar la tablatura": "Edit the tab",
 "Siesta eléctrica": "Siesta eléctrica"
 };
   const PATTERNS = [

@@ -13,3 +13,10 @@ namespace galpon
 juce::var parseYaml (const juce::String& text, juce::String& error);
 
 } // namespace galpon
+
+namespace galpon
+{
+/** Writes a var (objects, arrays, strings, numbers, booleans) as block-style YAML that parseYaml
+    reads back the same. Strings are always double-quoted. */
+juce::String toYaml (const juce::var& value);
+}

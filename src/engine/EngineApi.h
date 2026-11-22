@@ -54,6 +54,10 @@ private:
     juce::var gameCall (const juce::String& cmd, const juce::var& args);
     juce::Array<juce::File> gameFolders() const;
     std::unique_ptr<Feedpak> gamePack;
+    std::vector<GamePlayer::StemSource> stemsFromPack (const Feedpak&, juce::StringArray& problems);
+    // the tab editor plays its song over the same audio again and again: decode it once
+    struct BackingCache { juce::String key; std::vector<GamePlayer::StemSource> sources; };
+    BackingCache tabBacking;
     struct CachedSummary { juce::int64 size = 0; juce::Time modified; juce::var summary; };
     std::map<juce::String, CachedSummary> gameSummaryCache;
     int gameGuitarTrackId = 0;

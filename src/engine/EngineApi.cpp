@@ -4,6 +4,7 @@
 #include "Loops.h"
 #include "Analysis.h"
 #include "RsXmlImport.h"
+#include "TabPack.h"
 
 namespace galpon
 {
@@ -912,7 +913,7 @@ juce::var EngineApi::callUnchecked (const juce::String& cmd, const juce::var& ar
         return ok (juce::var (o));
     }
     if (cmd == "revealFile") { juce::File (arg (args, "path").toString()).revealToUser(); return ok(); }
-    if (cmd.startsWith ("game")) return gameCall (cmd, args);
+    if (cmd.startsWith ("game") || cmd.startsWith ("tab")) return gameCall (cmd, args);
     if (cmd == "t3Status")     return ok (tone3000().status());
     if (cmd == "t3Connect")    return fromResult (tone3000().connect (arg (args, "key").toString()));
     if (cmd == "t3Disconnect") { tone3000().disconnect(); return ok(); }
@@ -1870,6 +1871,37 @@ juce::Array<juce::File> EngineApi::gameFolders() const
     return folders;
 }
 
+std::vector<GamePlayer::StemSource> EngineApi::stemsFromPack (const Feedpak& pack, juce::StringArray& problems)
+{
+    std::vector<GamePlayer::StemSource> sources;
+    if (auto* stemList = pack.manifest()["stems"].getArray())
+        for (auto& sv : *stemList)
+        {
+            GamePlayer::StemSource s;
+            s.id = sv["id"].toString();
+            s.name = sv["name"].isVoid() ? s.id : sv["name"].toString();
+            const auto& dv = sv["default"];
+            const auto def = dv.toString().trim().toLowerCase();
+            s.enabled = dv.isVoid() || (dv.isBool() ? (bool) dv : ! (def == "off" || def == "false" || def == "0" || def == "no"));
+            juce::String err;
+            std::shared_ptr<juce::AudioBuffer<float>> audio (pack.readAudio (sv["file"].toString(), s.sampleRate, err).release());
+            if (audio == nullptr) { problems.add (s.name + ": " + err); continue; }
+            s.audio = audio;
+            sources.push_back (std::move (s));
+        }
+    // older packs keep the full mix under "original_audio:" instead of a "full" stem
+    if (std::none_of (sources.begin(), sources.end(), [] (auto& x) { return x.id == "full"; }))
+        if (const auto legacy = pack.manifest()["original_audio"].toString().trim(); legacy.isNotEmpty())
+        {
+            GamePlayer::StemSource s;
+            s.id = "full"; s.name = "full"; s.enabled = sources.empty();
+            juce::String err;
+            std::shared_ptr<juce::AudioBuffer<float>> audio (pack.readAudio (legacy, s.sampleRate, err).release());
+            if (audio != nullptr) { s.audio = audio; sources.push_back (std::move (s)); }
+        }
+    return sources;
+}
+
 juce::var EngineApi::gameCall (const juce::String& cmd, const juce::var& args)
 {
     auto& game = engine.game;
@@ -1964,6 +1996,49 @@ juce::var EngineApi::gameCall (const juce::String& cmd, const juce::var& args)
         o->setProperty ("error", firstError);
         return ok (juce::var (o));
     }
+    if (cmd == "tabLoad")
+    {
+        // a song for the tab editor: the game's view of it plus the editor's own document, if it made it
+        Feedpak pk;
+        if (auto r = pk.open (juce::File (arg (args, "path").toString())); r.failed()) return fail (r.getErrorMessage());
+        juce::String error;
+        auto data = pk.loadForGame (error);
+        auto* d = data.getDynamicObject();
+        if (d == nullptr) return fail (error);
+        juce::String err;
+        auto tab = pk.readJson ("galpon_tab.json", err);
+        d->setProperty ("tab", err.isEmpty() ? tab : juce::var());
+        d->setProperty ("manifest", pk.manifest());
+        d->setProperty ("path", pk.source().getFullPathName());
+        d->setProperty ("editable", TabPack::madeByEditor (pk.source()) && pk.source().existsAsFile());
+        return ok (data);
+    }
+    if (cmd == "tabSave")
+    {
+        auto render = [&] (juce::AudioBuffer<float>& guide, juce::AudioBuffer<float>& click)
+        {
+            juce::Random rnd (99);
+            if (auto* list = arg (args, "render", {})["clicks"].getArray())
+                for (auto& c : *list) lessonAudio::click (click, (double) c["t"], (bool) c["a"]);
+            if (auto* list = arg (args, "render", {})["guide"].getArray())
+                for (auto& g : *list)
+                    if (auto* ps = g["p"].getArray())
+                    {
+                        const float gain = 0.5f / std::sqrt ((float) juce::jmax (1, ps->size()));
+                        int k = 0;
+                        for (auto& p : *ps)
+                            lessonAudio::pluck (guide, (double) g["t"] + 0.012 * k++, (int) p, (double) g["d"], gain, (bool) g["m"], rnd);
+                    }
+        };
+        juce::String error;
+        auto f = TabPack::save (args, gameFolders()[0], render, error);
+        if (! f.existsAsFile()) return fail (error);
+        gameSummaryCache.erase (f.getFullPathName());
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("path", f.getFullPathName());
+        o->setProperty ("copy", f.getFullPathName() != arg (args, "source", "").toString());
+        return ok (juce::var (o));
+    }
     if (cmd == "gameImportRs")
     {
         // custom songs already unpacked with the community toolkit (XML + decoded audio) → .feedpak
@@ -2017,33 +2092,8 @@ juce::var EngineApi::gameCall (const juce::String& cmd, const juce::var& args)
         if (data["arrangements"].getDynamicObject() == nullptr || data["arrangements"].getDynamicObject()->getProperties().isEmpty())
             return fail (error.isNotEmpty() ? error : juce::String (u8"Esta canción no tiene partes de guitarra o bajo para tocar"));
         // decode the stems (the studio keeps working: this is the message thread, a second or two)
-        std::vector<GamePlayer::StemSource> sources;
         juce::StringArray problems;
-        if (auto* stemList = pack->manifest()["stems"].getArray())
-            for (auto& sv : *stemList)
-            {
-                GamePlayer::StemSource s;
-                s.id = sv["id"].toString();
-                s.name = sv["name"].isVoid() ? s.id : sv["name"].toString();
-                const auto& dv = sv["default"];
-                const auto def = dv.toString().trim().toLowerCase();
-                s.enabled = dv.isVoid() || (dv.isBool() ? (bool) dv : ! (def == "off" || def == "false" || def == "0" || def == "no"));
-                juce::String err;
-                std::shared_ptr<juce::AudioBuffer<float>> audio (pack->readAudio (sv["file"].toString(), s.sampleRate, err).release());
-                if (audio == nullptr) { problems.add (s.name + ": " + err); continue; }
-                s.audio = audio;
-                sources.push_back (std::move (s));
-            }
-        // older packs keep the full mix under "original_audio:" instead of a "full" stem
-        if (std::none_of (sources.begin(), sources.end(), [] (auto& x) { return x.id == "full"; }))
-            if (const auto legacy = pack->manifest()["original_audio"].toString().trim(); legacy.isNotEmpty())
-            {
-                GamePlayer::StemSource s;
-                s.id = "full"; s.name = "full"; s.enabled = sources.empty();
-                juce::String err;
-                std::shared_ptr<juce::AudioBuffer<float>> audio (pack->readAudio (legacy, s.sampleRate, err).release());
-                if (audio != nullptr) { s.audio = audio; sources.push_back (std::move (s)); }
-            }
+        auto sources = stemsFromPack (*pack, problems);
         if (sources.empty())
             return fail (juce::String (u8"No pude leer el audio de la canción") + (problems.isEmpty() ? juce::String() : ": " + problems[0]));
         // if the pack marks nothing as on, play the full mix (or everything)
@@ -2074,7 +2124,7 @@ juce::var EngineApi::gameCall (const juce::String& cmd, const juce::var& args)
             game.close();
         }
         gamePack.reset();
-        const double length = juce::jlimit (1.0, 600.0, (double) arg (args, "length", 30.0));
+        const double length = juce::jlimit (1.0, 1800.0, (double) arg (args, "length", 30.0));
         const int n = (int) (length * lessonAudio::rate);
         juce::Random rnd (1234);
         auto clicks = std::make_shared<juce::AudioBuffer<float>> (2, n);
@@ -2128,8 +2178,44 @@ juce::var EngineApi::gameCall (const juce::String& cmd, const juce::var& args)
         if (arg (args, "guide", {}).size() > 0 || extra.empty())
             add ("guitar", juce::String (u8"Guitarra guía"), guide, (bool) arg (args, "guideOn", true));
         for (auto& [id, name, b, on, g] : extra) add (id.toRawUTF8(), name, b, on);
+        // the tab editor: the song's real audio under the tab (a file, or the stems of the pack being edited)
+        double audioLength = 0;
+        if (const auto file = arg (args, "backingFile", "").toString(), packPath = arg (args, "backingPack", "").toString(); file.isNotEmpty() || packPath.isNotEmpty())
+        {
+            const juce::File f (file.isNotEmpty() ? file : packPath);
+            const auto key = f.getFullPathName() + "|" + juce::String (f.getLastModificationTime().toMilliseconds());
+            if (tabBacking.key != key)
+            {
+                tabBacking = {};
+                juce::StringArray problems;
+                if (file.isNotEmpty())
+                {
+                    juce::AudioFormatManager fm;
+                    fm.registerBasicFormats();
+                    if (std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f)); r != nullptr)
+                    {
+                        GamePlayer::StemSource st;
+                        st.id = "full"; st.name = "Audio"; st.sampleRate = r->sampleRate; st.enabled = true;
+                        const int len = (int) std::min<juce::int64> (r->lengthInSamples, (juce::int64) (r->sampleRate * 60 * 30));
+                        auto b = std::make_shared<juce::AudioBuffer<float>> ((int) juce::jlimit (1u, 2u, r->numChannels), juce::jmax (1, len));
+                        r->read (b.get(), 0, len, 0, true, b->getNumChannels() > 1);
+                        st.audio = b;
+                        tabBacking.sources.push_back (std::move (st));
+                    }
+                }
+                else if (Feedpak pk; pk.open (f).wasOk())
+                    for (auto& st : stemsFromPack (pk, problems))
+                        if (st.id != "guide" && st.id != "click") tabBacking.sources.push_back (st);
+                tabBacking.key = key;
+            }
+            for (auto st : tabBacking.sources)
+            {
+                audioLength = juce::jmax (audioLength, st.audio->getNumSamples() / st.sampleRate);
+                sources.push_back (std::move (st));
+            }
+        }
         engine.stop();
-        game.load (std::move (sources), length, engine.lock);
+        game.load (std::move (sources), juce::jmax (length, audioLength), engine.lock);
         for (auto& [id, name, b, on, g] : extra) game.setStemGain (id, g);
         gameData = arg (args, "data", {});
         auto data = gameData;

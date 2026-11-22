@@ -15,6 +15,8 @@
 #include "engine/Yaml.h"
 #include "engine/Feedpak.h"
 #include "engine/RsXmlImport.h"
+#include "engine/TabPack.h"
+#include "engine/Yaml.h"
 #include "engine/GamePlayer.h"
 #include "engine/NoteScorer.h"
 #include "engine/ToneLibrary.h"
@@ -3104,6 +3106,76 @@ static void testRsXmlImport()
     CHECK (RsXmlImport::convert (empty, out).error.isNotEmpty(), "carpeta sin canción: error");
 }
 
+static void testTabPack()
+{
+    std::cout << "Editor de tabs: guardar canciones\n";
+    // YAML written by Galpon reads back the same
+    {
+        auto v = juce::JSON::parse (R"({"title":"Dijo \"hola\": sí","n":3,"x":1.5,"ok":true,"list":[{"id":"a","t":[1,2]},{"id":"b","t":[]}],"m":{"k":"v"}})");
+        juce::String err;
+        auto back = parseYaml (toYaml (v), err);
+        CHECK (err.isEmpty() && juce::JSON::toString (back, true) == juce::JSON::toString (v, true), "YAML ida y vuelta: " << err << " " << toYaml (v));
+    }
+    auto lib = tempRoot().getChildFile ("tab-lib");
+    lib.deleteRecursively();
+    auto arrJson = juce::JSON::parse (R"({"name":"Lead","tuning":[0,0,0,0,0,0],"capo":0,"notes":[{"t":1.0,"s":0,"f":3},{"t":1.5,"s":1,"f":5,"ho":true}],"chords":[],"anchors":[{"time":0,"fret":1,"width":4}],"handshapes":[],"templates":[],"beats":[],"sections":[]})");
+    auto args = juce::JSON::parse (R"({"title":"Mi cancion","artist":"Yo","duration":4,"timeline":{"beats":[{"time":0,"measure":1},{"time":0.5,"measure":-1}],"sections":[{"name":"intro","time":0,"number":1}]},"tab":{"version":1,"bpm":120}})");
+    auto* a = new juce::DynamicObject();
+    a->setProperty ("id", "lead"); a->setProperty ("name", "Lead"); a->setProperty ("type", "guitar");
+    a->setProperty ("tuning", juce::JSON::parse ("[0,0,0,0,0,0]")); a->setProperty ("capo", 0); a->setProperty ("json", arrJson);
+    args.getDynamicObject()->setProperty ("arrangements", juce::Array<juce::var> { juce::var (a) });
+    int rendered = 0;
+    auto render = [&] (juce::AudioBuffer<float>& g, juce::AudioBuffer<float>&) { ++rendered; g.setSample (0, 100, 0.5f); };
+    juce::String err;
+    auto f = TabPack::save (args, lib, render, err);
+    CHECK (f.existsAsFile() && err.isEmpty() && rendered == 1, "canción nueva sin audio: guarda y crea la guitarra: " << err);
+    CHECK (TabPack::madeByEditor (f), "lleva el documento del editor");
+    Feedpak p;
+    CHECK (p.open (f).wasOk(), "se abre");
+    juce::String e2;
+    auto game = p.loadForGame (e2);
+    CHECK (e2.isEmpty() && game["arrangements"]["lead"]["notes"].size() == 2 && (bool) game["arrangements"]["lead"]["notes"][1]["ho"], "notas en el juego");
+    CHECK (game["sections"].size() == 1 && game["beats"].size() == 2, "compases y partes desde el timeline");
+    CHECK (p.manifest()["stems"].size() == 2 && p.manifest()["stems"][0]["id"].toString() == "guide", "audio: guitarra + click");
+    double sr = 0;
+    CHECK (p.readAudio ("stems/guide.ogg", sr, e2) != nullptr, "la guitarra suena (OGG)");
+
+    // editing it again overwrites the same file, and renders the guitar again
+    args.getDynamicObject()->setProperty ("source", f.getFullPathName());
+    args.getDynamicObject()->setProperty ("title", juce::String (u8"Mi canción 2"));
+    auto f2 = TabPack::save (args, lib, render, err);
+    CHECK (f2 == f && rendered == 2 && lib.getNumberOfChildFiles (juce::File::findFiles, "*.feedpak") == 1, "editar la tuya la pisa: " << err);
+    Feedpak p2;
+    p2.open (f2);
+    CHECK (p2.manifest()["title"].toString() == juce::String (u8"Mi canción 2") && p2.manifest()["stems"].size() == 2, "cambió el título, el audio sigue");
+
+    // a song that isn't yours: saved as a copy, its audio and lyrics kept, the original untouched
+    const auto ext = juce::File (GALPON_TEST_DATA_DIR).getChildFile ("extended.feedpak");
+    juce::File src = ext;
+    if (ext.isDirectory())
+    {
+        src = tempRoot().getChildFile ("ext-copy.feedpak");
+        src.deleteFile();
+        juce::ZipFile::Builder zb;
+        for (auto& x : ext.findChildFiles (juce::File::findFiles, true, "*")) zb.addFile (x, 0, x.getRelativePathFrom (ext).replaceCharacter ('\\', '/'));
+        juce::FileOutputStream o (src);
+        zb.writeToStream (o, nullptr);
+    }
+    const auto before = src.getSize();
+    Feedpak orig;
+    orig.open (src);
+    args.getDynamicObject()->setProperty ("source", src.getFullPathName());
+    auto f3 = TabPack::save (args, lib, render, err);
+    CHECK (f3.existsAsFile() && f3 != src && src.getSize() == before && rendered == 2, "otra canción: se guarda como copia: " << err);
+    Feedpak p3;
+    p3.open (f3);
+    CHECK (p3.manifest()["stems"].size() == orig.manifest()["stems"].size(), "conserva el audio de la original");
+    juce::String e3;
+    auto g3 = p3.loadForGame (e3);
+    CHECK (e3.isEmpty() && g3["arrangements"].getDynamicObject()->getProperties().size() == 1, "solo las partes del editor: " << e3);
+    CHECK (p3.readAudio (orig.manifest()["stems"][0]["file"].toString(), sr, e3) != nullptr, "el audio copiado se lee");
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -3147,6 +3219,7 @@ int main()
     testAutomation();
     testFeedpak();
     testRsXmlImport();
+    testTabPack();
     testYamlCorpus();
     testNoteDetection();
     testStress();

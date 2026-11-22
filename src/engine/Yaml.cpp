@@ -487,3 +487,87 @@ juce::var parseYaml (const juce::String& text, juce::String& error)
 }
 
 } // namespace galpon
+
+namespace galpon
+{
+namespace
+{
+    juce::String yamlScalar (const juce::var& v)
+    {
+        if (v.isBool()) return (bool) v ? "true" : "false";
+        if (v.isInt() || v.isInt64()) return v.toString();
+        if (v.isDouble())
+        {
+            const double d = (double) v;
+            if (! std::isfinite (d)) return "0";
+            if (d == std::floor (d) && std::abs (d) < 1e15) return juce::String ((juce::int64) d);
+            return juce::String (d, 6).trimCharactersAtEnd ("0");
+        }
+        if (v.isVoid() || v.isUndefined()) return "null";
+        auto s = v.toString();
+        juce::String out ("\"");
+        for (auto c : s)
+        {
+            if (c == '"') out << "\\\"";
+            else if (c == '\\') out << "\\\\";
+            else if (c == '\n') out << "\\n";
+            else if (c == '\t') out << "\\t";
+            else if (c == '\r') {}
+            else out << juce::String::charToString (c);
+        }
+        return out + "\"";
+    }
+
+    bool isEmptyContainer (const juce::var& v)
+    {
+        if (auto* a = v.getArray()) return a->isEmpty();
+        if (auto* o = v.getDynamicObject()) return o->getProperties().isEmpty();
+        return false;
+    }
+
+    void emit (juce::String& out, const juce::var& v, int indent);
+
+    void emitMapBody (juce::String& out, const juce::DynamicObject& o, int indent, bool firstInline)
+    {
+        bool first = true;
+        for (auto& kv : o.getProperties())
+        {
+            if (! (first && firstInline)) out << juce::String::repeatedString (" ", indent);
+            first = false;
+            out << kv.name.toString() << ":";
+            const auto& v = kv.value;
+            if (v.getArray() != nullptr && ! isEmptyContainer (v)) { out << "\n"; emit (out, v, indent); }
+            else if (v.getDynamicObject() != nullptr && ! isEmptyContainer (v)) { out << "\n"; emit (out, v, indent + 2); }
+            else if (v.getArray() != nullptr) out << " []\n";
+            else if (v.getDynamicObject() != nullptr) out << " {}\n";
+            else out << " " << yamlScalar (v) << "\n";
+        }
+    }
+
+    void emit (juce::String& out, const juce::var& v, int indent)
+    {
+        const auto pad = juce::String::repeatedString (" ", indent);
+        if (auto* a = v.getArray())
+        {
+            for (auto& item : *a)
+            {
+                out << pad << "-";
+                if (auto* o = item.getDynamicObject(); o != nullptr && ! isEmptyContainer (item)) { out << " "; emitMapBody (out, *o, indent + 2, true); }
+                else if (item.getArray() != nullptr && ! isEmptyContainer (item)) { out << "\n"; emit (out, item, indent + 2); }
+                else if (item.getArray() != nullptr) out << " []\n";
+                else if (item.getDynamicObject() != nullptr) out << " {}\n";
+                else out << " " << yamlScalar (item) << "\n";
+            }
+        }
+        else if (auto* o = v.getDynamicObject()) emitMapBody (out, *o, indent, false);
+        else out << pad << yamlScalar (v) << "\n";
+    }
+}
+
+juce::String toYaml (const juce::var& value)
+{
+    juce::String out;
+    emit (out, value, 0);
+    return out;
+}
+}
