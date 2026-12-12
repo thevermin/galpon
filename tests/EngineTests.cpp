@@ -3176,6 +3176,41 @@ static void testTabPack()
     CHECK (p3.readAudio (orig.manifest()["stems"][0]["file"].toString(), sr, e3) != nullptr, "el audio copiado se lee");
 }
 
+static void testComposeSong()
+{
+    std::cout << "Componer una canción: la base lista para grabar\n";
+    TestEngine t;
+    auto args = juce::JSON::parse (R"({"name":"Mi tema","bpm":92,"key":7,"minor":false,
+      "sections":[{"beat":0,"length":8,"kind":"intro","label":"Intro"},{"beat":8,"length":16,"kind":"verse","label":"Verso 1"},{"beat":24,"length":16,"kind":"chorus","label":"Estribillo 1"}],
+      "chords":[[0,4,7,0],[4,4,2,0],[8,4,7,0],[12,4,4,1]],
+      "drummer":{"style":"poprock","complexity":0.3},
+      "guide":{"preset":"Piano eléctrico","notes":[[0,1,55,0.7],[1,1,59,0.6]]},
+      "bass":{"notes":[[0,2,43,0.8]]},
+      "guitar":{"input":1,"tone":"acoustic"},"voice":{"input":0}})");
+    args.getDynamicObject()->setProperty ("folder", t.root.getChildFile ("Compuesta.galpon").getFullPathName());
+    auto r = t.api.call ("composeSong", args);
+    CHECK ((bool) r["ok"], "arma la canción: " << r["error"].toString());
+    auto& song = t.engine.song;
+    CHECK (std::abs (song.bpm - 92) < 1e-9 && song.key == "G" && song.chords.size() == 4 && song.sections.size() == 3, "tempo, tonalidad, acordes y partes");
+    Track* drummer = nullptr; Track* guitar = nullptr; Track* voice = nullptr; Track* guide = nullptr; Track* bass = nullptr;
+    for (auto& tr : song.tracks)
+    {
+        if (tr->kind == TrackKind::Drummer) drummer = tr.get();
+        if (tr->name == "Tu guitarra") guitar = tr.get();
+        if (tr->name == "Voz") voice = tr.get();
+        if (tr->name == juce::String (u8"Guía de acordes")) guide = tr.get();
+        if (tr->name == "Bajo") bass = tr.get();
+    }
+    CHECK (drummer && drummer->clips.size() == 3 && drummer->clips[1].part == "verse" && drummer->clips[2].name == "Estribillo 1" && drummer->drummer.style == "poprock", "el baterista toca cada parte");
+    CHECK (guide && guide->clips.size() == 1 && guide->clips[0].notes.size() == 2 && bass && bass->clips[0].notes.size() == 1, "guía de acordes y bajo");
+    CHECK (guitar && guitar->armed && guitar->monitor && guitar->inputChannel == 1 && ! guitar->inserts.empty(), "tu guitarra: lista para grabar, con su sonido");
+    CHECK (voice && ! voice->armed && ! voice->monitor && voice->inserts.size() == 3, "la voz, sin escucharse (no acopla)");
+    CHECK (t.engine.selectedTrackId == guitar->id && t.root.getChildFile ("Compuesta.galpon").isDirectory(), "elegida y guardada");
+    t.engine.setPositionBeats (0);
+    t.engine.play();
+    CHECK (rms (t.render (16.0)) > 0.001, "suena");
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -3220,6 +3255,7 @@ int main()
     testFeedpak();
     testRsXmlImport();
     testTabPack();
+    testComposeSong();
     testYamlCorpus();
     testNoteDetection();
     testStress();

@@ -175,6 +175,20 @@
       const c = t && t.clips.find((x) => x.id === a.clipId);
       switch (cmd) {
         case 'getState': return ok(state());
+        case 'composeSong': {
+          // a fake studio song with the composer's tracks
+          const ids = { drummer: 901, guide: 902, bass: 903, guitar: 904, voice: 905 };
+          tracks.length = 0;
+          tracks.push({ id: 901, kind: 'drummer', name: 'Baterista IA', clips: [], inserts: [], drummer: { followTrack: -1 }, volumeDb: 0, pan: 0, colour: '#f59e0b' },
+            { id: 902, kind: 'instrument', name: 'Guía de acordes', clips: [], inserts: [], volumeDb: -6, pan: 0, colour: '#60a5fa' },
+            { id: 903, kind: 'instrument', name: 'Bajo', clips: [], inserts: [], volumeDb: -4, pan: 0, colour: '#a78bfa' },
+            { id: 904, kind: 'audio', name: 'Tu guitarra', clips: [], inserts: [], armed: true, monitor: true, volumeDb: 0, pan: 0, colour: '#4ade80' },
+            { id: 905, kind: 'audio', name: 'Voz', clips: [], inserts: [], volumeDb: 0, pan: 0, colour: '#f472b6' });
+          song.bpm = a.bpm; song.name = a.name;
+          sections.length = 0; a.sections.forEach((x) => sections.push({ beat: x.beat, length: x.length, kind: x.kind }));
+          window.__compose = a;
+          return changed(Object.assign({ folder: '/Users/demo/Music/Galpon/Prueba.galpon' }, ids));
+        }
         case 'getLibrary': return ok(lib);
         case 'getAudioSetup': return ok({ types: ['CoreAudio'], type: 'CoreAudio', inputDevices: ['MacBook Air Microphone', 'Scarlett 2i2'], outputDevices: ['MacBook Air Speakers', 'Scarlett 2i2'],
           inputDevice: 'Scarlett 2i2', outputDevice: 'Scarlett 2i2', sampleRate: 48000, bufferSize: 128, sampleRates: [44100, 48000, 96000], bufferSizes: [32, 64, 128, 256, 512],

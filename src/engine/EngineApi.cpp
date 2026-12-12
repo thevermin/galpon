@@ -1777,6 +1777,138 @@ juce::var EngineApi::callUnchecked (const juce::String& cmd, const juce::var& ar
     if ((cmd == "newSong" || cmd == "loadSong") && engine.dirty && ! song.tracks.empty())
         engine.saveSong();
 
+    if (cmd == "composeSong")
+    {
+        // A song written in the lessons' composer, ready to record: its parts, chords, a drummer, a guide
+        // (chords and bass) and the tracks for your guitar and your voice.
+        // {name, bpm, key, minor, sections: [{beat, length, kind, label}], chords: [[beat, length, root, quality]],
+        //  drummer: {style, complexity, loudness, …}, guide: {preset, notes: [[beat, length, pitch, velocity]]},
+        //  bass: {notes}, guitar: {input, tone}, voice: {input}}
+        if (engine.dirty && ! song.tracks.empty()) engine.saveSong();
+        engine.newSong (arg (args, "name", "").toString());
+        if (const auto folder = arg (args, "folder", "").toString(); folder.isNotEmpty()) engine.songFolder = juce::File (folder);     // tests
+        waveformCache.clear();
+        auto sections = sectionsFromVar (arg (args, "sections"));
+        double total = 0;
+        for (auto& s : sections) total = juce::jmax (total, s.beat + s.length);
+        {
+            const juce::ScopedLock sl (engine.lock);
+            song.bpm = juce::jlimit (40.0, 240.0, (double) arg (args, "bpm", 90.0));
+            song.sigNum = 4; song.sigDen = 4;
+            static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+            song.key = names[((int) arg (args, "key", 0) % 12 + 12) % 12];
+            song.minor = (bool) arg (args, "minor", false);
+            song.chords = chordsFromVar (arg (args, "chords"));
+            song.sections = sections;
+            song.countIn = true;
+            song.metronome = false;     // the drummer keeps the time
+        }
+        auto notesClip = [&] (Track& t, const juce::String& name, const juce::var& list)
+        {
+            Clip c;
+            c.name = name;
+            c.start = 0;
+            c.length = juce::jmax (4.0, total);
+            c.loopLength = c.length;
+            if (auto* a = list.getArray())
+                for (auto& n : *a)
+                    if (auto* x = n.getArray(); x != nullptr && x->size() >= 3)
+                        c.notes.push_back ({ (double) (*x)[0], juce::jmax (0.05, (double) (*x)[1]), juce::jlimit (0, 127, (int) (*x)[2]),
+                                             x->size() > 3 ? juce::jlimit (0.05f, 1.0f, (float) (double) (*x)[3]) : 0.75f });
+            if (! c.notes.empty()) engine.addClip (t, std::move (c));
+        };
+        auto* o = new juce::DynamicObject();
+        // the drummer plays each part of the song as that part
+        {
+            auto* d = engine.addTrack (TrackKind::Drummer);
+            useRealDrums (*d);
+            DrummerSettings ds = d->drummer;
+            drummerFromVar (ds, arg (args, "drummer"));
+            std::vector<Clip> clips;
+            std::map<juce::String, int> seedFor;
+            auto& rng = juce::Random::getSystemRandom();
+            const auto& secVar = arg (args, "sections");
+            for (size_t i = 0; i < sections.size(); ++i)
+            {
+                const auto& s = sections[i];
+                Clip c;
+                c.id = song.newId();
+                c.part = s.kind;
+                c.name = secVar.getArray() != nullptr && (int) i < secVar.size() ? secVar[(int) i]["label"].toString() : s.kind;
+                c.start = s.beat;
+                c.length = s.length;
+                c.loopLength = s.length;
+                c.fill = s.kind != "outro";
+                if (! seedFor.count (s.kind)) seedFor[s.kind] = rng.nextInt (100000);
+                c.seed = seedFor[s.kind];
+                clips.push_back (std::move (c));
+            }
+            {
+                const juce::ScopedLock sl (engine.lock);
+                d->drummer = ds;
+                if (! clips.empty()) d->clips = std::move (clips);
+                d->needsAllNotesOff = true;
+            }
+            engine.regenerateDrummer (*d);
+            o->setProperty ("drummer", d->id);
+        }
+        if (auto g = arg (args, "guide", {}); g.isObject())
+        {
+            auto* t = engine.addTrack (TrackKind::Instrument, g["preset"].toString().isNotEmpty() ? g["preset"].toString() : juce::String (u8"Piano eléctrico"));
+            t->name = g["name"].toString().isNotEmpty() ? g["name"].toString() : juce::String (u8"Guía de acordes");
+            t->volumeDb = -6.0f;
+            notesClip (*t, t->name, g["notes"]);
+            o->setProperty ("guide", t->id);
+        }
+        if (auto b = arg (args, "bass", {}); b.isObject())
+        {
+            auto* t = engine.addTrack (TrackKind::Instrument, juce::String (u8"Bajo eléctrico"));
+            t->name = "Bajo";
+            t->volumeDb = -4.0f;
+            notesClip (*t, "Bajo", b["notes"]);
+            o->setProperty ("bass", t->id);
+        }
+        auto audioTrack = [&] (const juce::String& name, const juce::var& cfg, std::initializer_list<const char*> fallbackFx) -> Track*
+        {
+            auto* t = engine.addTrack (TrackKind::Audio, name);
+            {
+                const juce::ScopedLock sl (engine.lock);
+                t->inputChannel = juce::jmax (0, (int) cfg["input"]);
+                t->stereoInput = false;
+            }
+            if (auto* tp = findTonePreset (cfg["tone"].toString()))
+            {
+                for (auto& st : tp->chain)
+                {
+                    if (engine.addInsert (t->id, "builtin", st.type, -1).failed()) continue;
+                    if (auto* slot = engine.findSlot (t->id, (int) t->inserts.size() - 1))
+                        if (auto* bp = dynamic_cast<BuiltinProcessor*> (slot->processor.get()))
+                            for (auto& [kk, vv] : st.params) bp->setReal (kk, vv);
+                }
+            }
+            else
+                for (auto* fx : fallbackFx) engine.addInsert (t->id, "builtin", fx, -1);
+            return t;
+        };
+        auto* gt = audioTrack (arg (args, "guitar", {})["name"].toString().isNotEmpty() ? arg (args, "guitar", {})["name"].toString() : juce::String ("Tu guitarra"), arg (args, "guitar", {}), { "gate", "amp", "cab", "reverb" });
+        auto* vt = audioTrack ("Voz", arg (args, "voice", {}), { "eq", "comp", "reverb" });
+        {
+            const juce::ScopedLock sl (engine.lock);
+            gt->armed = true;
+            gt->monitor = true;     // you hear your guitar with its sound while you play
+            vt->armed = false;
+            vt->monitor = false;    // a microphone near the speakers would feed back
+        }
+        engine.selectedTrackId = gt->id;
+        engine.setPositionBeats (0);
+        engine.dirty = true;
+        engine.saveSong();
+        o->setProperty ("guitar", gt->id);
+        o->setProperty ("voice", vt->id);
+        o->setProperty ("folder", engine.songFolder.getFullPathName());
+        changed();
+        return ok (juce::var (o));
+    }
     if (cmd == "newSong")   { engine.newSong (arg (args, "name", "").toString()); waveformCache.clear(); changed(); engine.dirty = false; return ok(); }
     if (cmd == "saveSong")
     {

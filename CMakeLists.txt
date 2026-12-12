@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 # Universal binary on Mac is optional; by default we build for the machine you are on.
-project(Galpon VERSION 0.22.0 LANGUAGES C CXX)
+project(Galpon VERSION 0.23.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -125,7 +125,8 @@ if (GALPON_BUILD_APP)
             ui/game.js
             ui/lessons_en.js
             ui/lessons.js
-            ui/tabs.js)
+            ui/tabs.js
+            ui/compose.js)
 
     target_sources(Galpon PRIVATE
         ${GALPON_ENGINE_SOURCES}

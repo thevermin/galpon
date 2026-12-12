@@ -55,6 +55,13 @@
     'A5 (6ª)': [[5, 7, 7, -1, -1, -1], [1, 3, 4, 0, 0, 0]],
     C5: [[-1, 3, 5, 5, -1, -1], [0, 1, 3, 4, 0, 0]],
     D5: [[-1, 5, 7, 7, -1, -1], [0, 1, 3, 4, 0, 0]],
+    B5: [[-1, 2, 4, 4, -1, -1], [0, 1, 3, 4, 0, 0]],
+    'F#m': [[2, 4, 4, 2, 2, 2], [1, 3, 4, 1, 1, 1]],
+    Gm: [[3, 5, 5, 3, 3, 3], [1, 3, 4, 1, 1, 1]],
+    Bb: [[-1, 1, 3, 3, 3, 1], [0, 1, 2, 3, 4, 1]],
+    Am7: [[-1, 0, 2, 0, 1, 0], [0, 0, 2, 0, 1, 0]],
+    Cadd9: [[-1, 3, 2, 0, 3, 0], [0, 2, 1, 0, 3, 0]],
+    Dsus2: [[-1, -1, 0, 2, 3, 0], [0, 0, 0, 1, 3, 0]],
   };
   G.CHORD_SHAPES = CHORDS;
   const SHAPE_EN = { '(chico)': '(small)', '(cejilla)': '(barre)', '(tríada)': '(triad)', '(6ª)': '(6th)' };
@@ -1231,7 +1238,7 @@
     return box;
   }
   const activeTrainers = [];
-  function stopTrainers() { while (activeTrainers.length) { const b = activeTrainers.pop(); if (b._stop) b._stop(); } if (activeTry) activeTry._stop(); stopJam(); stopSound(); }
+  function stopTrainers() { while (activeTrainers.length) { const b = activeTrainers.pop(); if (b._stop) b._stop(); } if (activeTry) activeTry._stop(); stopJam(); stopSound(); if (G.Compose && G.Compose.stop) G.Compose.stop(); }
 
   const noteBtnLabel = (pc) => (NATURALS.includes(pc) ? noteName(pc) : (G.lang === 'en' ? `${EN[pc]} / ${FLAT_EN[pc]}` : `${ES[pc]} / ${FLAT_ES[pc]}`));
   const FLAT_ES = { 1: 'Reb', 3: 'Mib', 6: 'Solb', 8: 'Lab', 10: 'Sib' };
@@ -1996,6 +2003,7 @@
         }),
         el('button.l-card.l-trcard', { onclick: renderJamHome }, el('b', { text: '🎶 ' + L2('Improvisar', 'Improvise') }), el('small', { text: L2('Bases para tocar lo que quieras, con la escala en el mástil y tus notas en vivo.', 'Backing tracks to play whatever you want, with the scale on the neck and your notes live.') }), el('span.l-trprog', { text: JAMS.length + L2(' bases · 🎸', ' backing tracks · 🎸') })),
         el('button.l-card.l-trcard', { onclick: renderExplorer }, el('b', { text: '🗺️ ' + L2('Explorador del mástil', 'Fretboard explorer') }), el('small', { text: L2('Cualquier escala o acorde en cualquier tonalidad, en todo el mástil. Toca y escucha.', 'Any scale or chord in any key, all over the neck. Click and listen.') }), el('span.l-trprog', { text: SCALES.length + L2(' escalas y acordes', ' scales and chords') })),
+        G.Compose ? el('button.l-card.l-trcard.l-compose', { onclick: () => G.Compose.show(root) }, el('b', { text: '✍️ ' + L2('Compone tu canción', 'Write your song') }), el('small', { text: L2('Elige acordes, ritmo y forma entre ideas que cambian cada vez, y grábala en el estudio con ayuda paso a paso.', 'Pick chords, rhythm and form from ideas that change every time, and record it in the studio with step-by-step help.') }), el('span.l-trprog', { text: L2('Nuevo · 🎸🎤', 'New · 🎸🎤') })) : null,
         el('button.l-card.l-trcard', { onclick: renderChangesHome }, el('b', { text: '🔁 ' + L2('Cambios de acordes', 'Chord changes') }), el('small', { text: L2('Elige dos acordes y cámbialos a tiempo en la autopista, cada vez más rápido.', 'Pick two chords and switch between them in time on the highway, faster and faster.') }), el('span.l-trprog', { text: CHANGE_PAIRS.length + L2(' pares', ' pairs') }))));
     const units = COURSE.map((u, ui) => el('section.l-unit', null,
       el('div.l-unithead', null, el('span.l-unum', { text: String(ui + 1) }), el('div', null, el('h3', { text: txt(u.title) }), el('p', { text: txt(u.desc) }))),
@@ -2083,7 +2091,7 @@
       onResult: ({ stars }) => { prog.chg = prog.chg || {}; const key = 'chg:' + pair.join('-'); if (stars > (prog.chg[key] || 0)) { prog.chg[key] = stars; save(); } return stars === 3 && bpm < 120 ? { next: () => startChanges(pair, bpm + 10, per), nextLabel: L2('Más rápido: ', 'Faster: ') + (bpm + 10) + ' BPM' } : null; },
     });
   }
-  Lessons.backTo = function (id) { if (id === '#changes') return renderChangesHome(); return Lessons.show(root, id); };
+  Lessons.backTo = function (id) { if (id === '#changes') return renderChangesHome(); if (id === '#compose' && G.Compose) return G.Compose.show(root); return Lessons.show(root, id); };
 
   // ------------------------------------------------------------------ a lesson
   function openLesson(L, page) {
@@ -2189,6 +2197,13 @@
         el('button.btn.primary', { onclick: () => startExercise(x, L) }, G.icon('play', 13), st ? L2('Tocar de nuevo', 'Play again') : L2('Tocar', 'Play')),
         listenBtn(L2('Escuchar primero', 'Listen first'), () => hearSeq(Object.assign({}, x, { countIn: 0 })))));
   }
+
+  // what the song composer (compose.js) borrows from the lessons
+  G.LessonKit = {
+    CHORDS, OPEN, chordBox, chordLabel, chordPitches, buildChart, playGuide, stopSound, rich,
+    subScreen: (...a) => subScreen(...a), stopTrainers: () => stopTrainers(), home: () => renderCourse(),
+    setRoot: (r) => { root = r || root; }, root: () => root,
+  };
 
   function startExercise(x, L) {
     stopTrainers();
