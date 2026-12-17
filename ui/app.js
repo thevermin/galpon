@@ -120,7 +120,9 @@
     G.tick = t;
     const beat = Math.max(0, t.beat);
     const pos = T.barOf(beat);
-    $('#lcd-pos b').textContent = t.countIn ? 'cuenta' : `${pos.bar} . ${Math.floor(pos.beat + 1e-6) + 1}`;
+    const display = $('#lcd-pos b');
+    const position = t.countIn ? 'cuenta' : `${pos.bar} . ${Math.floor(pos.beat + 1e-6) + 1}`;
+    if (display.textContent !== position) display.textContent = position;
     if (G.state && ((G.state.song.tempoChanges || []).length || (G.state.song.meterChanges || []).length)) {
       // the tempo and meter that are sounding right now
       const bpm = Math.round(T.bpmAt(beat) * 10) / 10, m = T.meterAt(beat);
@@ -493,12 +495,39 @@
   // ------------------------------------------------------------------ musical typing / keyboard panel
   const TYPE_MAP = { a: 0, w: 1, s: 2, e: 3, d: 4, f: 5, t: 6, g: 7, y: 8, h: 9, u: 10, j: 11, k: 12, o: 13, l: 14, p: 15, 'ñ': 16, ';': 16, "'": 17 };
   let octave = 4, velocity = 0.8;
-  const down = new Map();
+  // Keep the original pitches until the physical key or pointer is released.
+  const held = new Map();
+  const voices = new Map();
 
-  function playNote(p, on) {
-    if (on) { if (down.has(p)) return; down.set(p, true); G.call('noteOn', { pitch: p, velocity }); }
-    else { if (!down.has(p)) return; down.delete(p); G.call('noteOff', { pitch: p }); }
-    $$(`[data-pitch="${p}"]`).forEach((k) => k.classList.toggle('down', on));
+  function press(id, notes, button) {
+    if (held.has(id)) return;
+    held.set(id, { notes, button });
+    if (button) button.classList.add('down');
+    for (const pitch of notes) {
+      const count = voices.get(pitch) || 0;
+      voices.set(pitch, count + 1);
+      if (count) continue;
+      G.call('noteOn', { pitch, velocity });
+      $$('[data-pitch="' + pitch + '"]').forEach(k => k.classList.add('down'));
+    }
+  }
+
+  function release(id) {
+    const entry = held.get(id);
+    if (!entry) return;
+    held.delete(id);
+    if (entry.button) entry.button.classList.remove('down');
+    for (const pitch of entry.notes) {
+      const count = voices.get(pitch);
+      if (count > 1) { voices.set(pitch, count - 1); continue; }
+      voices.delete(pitch);
+      G.call('noteOff', { pitch });
+      $$('[data-pitch="' + pitch + '"]').forEach(k => k.classList.remove('down'));
+    }
+  }
+
+  function releaseAll() {
+    for (const id of held.keys()) release(id);
   }
 
   function chordFor(degree) {
@@ -512,7 +541,7 @@
   function renderKeys() {
     const panel = $('#keys-panel');
     panel.classList.toggle('hidden', !ui.keys);
-    if (!ui.keys || !G.state) return;
+    if (!ui.keys || !G.state) return releaseAll();
     panel.innerHTML = '';
     const s = G.state.song;
     const romans = s.minor ? ['i', 'ii°', 'III', 'iv', 'v', 'VI', 'VII'] : ['I', 'ii', 'iii', 'IV', 'V', 'vi', 'vii°'];
@@ -521,9 +550,8 @@
       const notes = chordFor(i);
       const name = KEY_ES[notes[0] % 12] + (r === r.toLowerCase() ? (r.includes('°') ? '°' : 'm') : '');
       const b = el('button', { text: name, title: r });
-      b.addEventListener('pointerdown', () => { b.classList.add('down'); notes.forEach((n) => playNote(n, true)); });
-      const off = () => { b.classList.remove('down'); notes.forEach((n) => playNote(n, false)); };
-      b.addEventListener('pointerup', off); b.addEventListener('pointerleave', off);
+      b.addEventListener('pointerdown', e => press(e.pointerId, notes, b));
+      b.addEventListener('pointerleave', e => release(e.pointerId));
       chords.appendChild(b);
     });
 
@@ -546,11 +574,9 @@
     keys.addEventListener('pointerdown', (e) => {
       const k = e.target.closest('[data-pitch]');
       if (!k) return;
-      const p = +k.dataset.pitch;
-      playNote(p, true);
-      const up = () => { playNote(p, false); window.removeEventListener('pointerup', up); };
-      window.addEventListener('pointerup', up);
+      press(e.pointerId, [+k.dataset.pitch]);
     });
+    keys.querySelectorAll('[data-pitch]').forEach(k => k.classList.toggle('down', voices.has(+k.dataset.pitch)));
 
     panel.append(
       el('div.row', null,
@@ -995,13 +1021,13 @@
 
   function setupKeys() {
     window.addEventListener('keydown', (e) => {
-      if ($('.modal-back')) return;
+      if (e.defaultPrevented || $('.modal-back')) return;
       if (G.Game && G.Game.active) { G.Game.onKey(e); return; }   // the game has its own keys
       if (typing(e)) return;
       const k = e.key.toLowerCase();
       const cmd = e.metaKey || e.ctrlKey;
       if (ui.keys && !cmd && !e.repeat) {
-        if (k in TYPE_MAP) { playNote(octave * 12 + TYPE_MAP[k], true); e.preventDefault(); return; }
+        if (k in TYPE_MAP) { press(e.code || k, [octave * 12 + TYPE_MAP[k]]); e.preventDefault(); return; }
         if (k === 'z') { octave = Math.max(1, octave - 1); renderKeys(); return; }
         if (k === 'x') { octave = Math.min(8, octave + 1); renderKeys(); return; }
         if (k === 'c') { velocity = Math.max(0.1, velocity - 0.1); renderKeys(); return; }
@@ -1039,10 +1065,11 @@
     });
     window.addEventListener('keyup', (e) => {
       if (e.code === 'Space' && !typing(e)) e.preventDefault();   // stop a focused button from also "clicking"
-      const k = e.key.toLowerCase();
-      if (k in TYPE_MAP) playNote(octave * 12 + TYPE_MAP[k], false);
+      release(e.code || e.key.toLowerCase());
     });
-    window.addEventListener('blur', () => Array.from(down.keys()).forEach((p) => playNote(p, false)));
+    window.addEventListener('blur', releaseAll);
+    window.addEventListener('pointerup', e => release(e.pointerId), true);
+    window.addEventListener('pointercancel', e => release(e.pointerId), true);
   }
 
   // ------------------------------------------------------------------ boot

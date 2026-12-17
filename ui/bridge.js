@@ -191,7 +191,7 @@
     return (...a) => {
       lastArgs = a;
       const now = performance.now();
-      if (now - last >= ms) { last = now; fn(...a); }
+      if (now - last >= ms) { clearTimeout(timer); timer = null; last = now; fn(...a); }
       else if (!timer) timer = setTimeout(() => { timer = null; last = performance.now(); fn(...lastArgs); }, ms - (now - last));
     };
   };
@@ -222,19 +222,58 @@
     }
     document.body.appendChild(m);
     const r = m.getBoundingClientRect();
-    m.style.left = Math.min(x, window.innerWidth - r.width - 8) + 'px';
-    m.style.top = Math.min(y, window.innerHeight - r.height - 8) + 'px';
-    setTimeout(() => document.addEventListener('pointerdown', G._menuAway, { once: true, capture: true }), 0);
+    m.style.left = Math.max(8, Math.min(x, window.innerWidth - r.width - 8)) + 'px';
+    m.style.top = Math.max(8, Math.min(y, window.innerHeight - r.height - 8)) + 'px';
+    const previous = document.activeElement;
+    const buttons = [...m.querySelectorAll('button:enabled')];
+    const away = e => { if (!m.contains(e.target)) G.closeMenu(); };
+    G.closeMenu = () => {
+      document.removeEventListener('pointerdown', away, true);
+      m.remove();
+      G.closeMenu = () => {};
+      if (previous && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+    document.addEventListener('pointerdown', away, true);
+    m.addEventListener('keydown', e => {
+      e.stopPropagation();
+      const i = buttons.indexOf(document.activeElement);
+      if (e.key === 'Tab') return G.closeMenu();
+      if (e.key === 'Escape') { e.preventDefault(); return G.closeMenu(); }
+      const index = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: buttons.length - 1 }[e.key];
+      if (index === undefined || !buttons.length) return;
+      e.preventDefault();
+      buttons[(index + buttons.length) % buttons.length].focus();
+    });
+    m.tabIndex = -1;
+    (buttons[0] || m).focus({ preventScroll: true });
   };
-  G._menuAway = (e) => { if (!e.target.closest('.menu')) G.closeMenu(); else document.addEventListener('pointerdown', G._menuAway, { once: true, capture: true }); };
-  G.closeMenu = () => G.$$('.menu').forEach((m) => m.remove());
+  G.closeMenu = () => {};
 
   /** Modal dialog. Returns {close, body}. */
   G.modal = function (title, build, opts) {
     opts = opts || {};
+    const previous = document.activeElement;
     const back = G.el('div.modal-back');
-    const box = G.el('div.modal' + (opts.wide ? '.wide' : ''), { role: 'dialog', 'aria-label': title });
-    const close = () => { back.remove(); opts.onClose && opts.onClose(); };
+    const box = G.el('div.modal' + (opts.wide ? '.wide' : ''), { role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-label': title });
+    const close = () => {
+      if (!back.isConnected) return;
+      const restore = back.contains(document.activeElement);
+      back.remove();
+      if (restore && previous && previous.isConnected) previous.focus({ preventScroll: true });
+      if (opts.onClose) opts.onClose();
+    };
+    box.addEventListener('keydown', e => {
+      if (e.defaultPrevented || e.isComposing) return;
+      if (e.key === 'Escape' && !opts.sticky) { e.preventDefault(); e.stopPropagation(); close(); }
+      if (e.key !== 'Tab') return;
+      const items = [...box.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
+        .filter(n => n.tabIndex >= 0 && !n.disabled && n.getClientRects().length);
+      const edge = e.shiftKey ? items[0] : items[items.length - 1];
+      if (document.activeElement === box || document.activeElement === edge) {
+        e.preventDefault();
+        (e.shiftKey ? items[items.length - 1] : items[0])?.focus();
+      }
+    });
     const body = G.el('div.modal-body');
     box.append(
       G.el('div.modal-head', null, G.el('h2', { text: title }),
@@ -244,6 +283,7 @@
     back.addEventListener('pointerdown', (e) => { if (e.target === back && !opts.sticky) close(); });
     document.body.appendChild(back);
     build(body, close);
+    if (document.activeElement === previous) box.focus({ preventScroll: true });
     return { close, body };
   };
 

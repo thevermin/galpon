@@ -2,12 +2,12 @@
 
 # Galpon
 
-**Estudio de música libre para Mac y Windows**, con un modo para practicar guitarra y bajo tocando canciones. Graba voces e instrumentos, mezcla, edita y exporta. Tiene amplificadores y efectos propios, capturas NAM (TONE3000), un baterista automático y separación de pistas con IA. Toda la interfaz está en español.
+**Estudio de música libre para Mac y Windows**, con un modo para practicar guitarra y bajo tocando canciones. Graba voces e instrumentos, mezcla, edita y exporta. Tiene amplificadores y efectos propios, capturas NAM (TONE3000), un baterista automático y separación de pistas con IA.
 
 - **Windows**: baja el instalador desde [Releases](../../releases), o el último build desde [Actions](../../actions).
 - **Mac**: se compila en un par de comandos (ver [Compilar](#compilar)).
 
-Versión actual: **0.15**. Galpon está en español y en inglés (Configuración › General › Idioma / Language).
+Versión actual: **0.23.0**. Galpon está en español y en inglés (Configuración › General › Idioma / Language).
 
 ---
 

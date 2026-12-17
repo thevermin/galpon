@@ -920,3 +920,72 @@ button.linkish { background: none; border: 0; padding: 0; color: var(--accent-so
 .cp-step-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-left: 28px; }
 .cp-step-actions .btn { height: 28px; font-size: 12px; }
 .cp-rec { color: #fca5a5; }
+
+/* Studio surfaces. Keep blur off the scrolling timeline and meters. */
+#topbar {
+  background: linear-gradient(115deg, #30323b, #23252d 48%, #292931);
+  border-bottom-color: #ffffff24;
+  box-shadow: inset 0 1px #ffffff12;
+}
+.tool, .transport, .lcd {
+  border-radius: 14px;
+  border-color: #ffffff20;
+  box-shadow: inset 0 1px #ffffff0c, 0 2px 5px #0002;
+}
+.tool:not(.on):not(.g-enter), .transport { background: #ffffff0d; }
+.tool:not(.on):not(.g-enter):hover, .tbtn:hover:not(.active) { background: #ffffff1c; }
+.tbtn { border-radius: 11px; }
+.tbtn.playing { background: var(--accent); color: var(--accent-ink); }
+.lcd { background: #101116; box-shadow: inset 0 2px 5px #0005; }
+.lcd-cell small { color: #b6b8c4; }
+#lcd-pos b { color: var(--accent); }
+.lcd.counting #lcd-pos b { color: var(--rec); }
+.modal-back { background: #07091088; }
+.modal, .menu {
+  background: linear-gradient(145deg, #32343e, #202127);
+  border: 1px solid #ffffff29;
+  box-shadow: inset 0 1px #ffffff10, 0 20px 64px #0007;
+  overscroll-behavior: contain;
+}
+.modal { border-radius: 22px; }
+.modal:focus { outline: none; }
+.modal-head h2 { letter-spacing: -.4px; }
+.modal-head .icon-btn { border-radius: 50%; background: #ffffff0d; }
+.modal-head .icon-btn:hover { background: #ffffff21; }
+.menu { max-width: calc(100vw - 16px); min-width: min(200px, calc(100vw - 16px)); border-radius: 15px; }
+.menu-item, .menu-sep { flex-shrink: 0; }
+.menu-item { overflow-wrap: anywhere; border-radius: 10px; }
+.menu-item:focus-visible { background: var(--accent-soft); color: var(--accent-soft-ink); outline-offset: -2px; }
+.song-card, .card { background: #ffffff09; border-color: #ffffff1c; border-radius: 16px; }
+.song-card:hover, .card:hover { background: #ffffff12; border-color: var(--accent); }
+.song-card .meta { overflow-wrap: anywhere; }
+.pkeys, .chords button { touch-action: none; }
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  @media not all and (prefers-reduced-transparency: reduce) {
+    .modal, .menu {
+      background: linear-gradient(145deg, #32343eeb, #202127ef);
+      -webkit-backdrop-filter: blur(24px);
+      backdrop-filter: blur(24px);
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tbtn.rec.active .dot { animation: none; }
+  #toast, .tool, .btn { transition: none; }
+}
+
+/* Keep transport on one line at laptop widths. Below that, center it on its own row. */
+@media (max-width: 1510px) {
+  #topbar { padding: 7px 10px; gap: 6px; }
+  .bar-group { gap: 4px; }
+  .tool { min-width: 32px; padding-inline: 7px; border-radius: 12px; }
+  .tbtn { width: 34px; }
+  .lcd-cell { min-width: 54px; padding-inline: 6px; }
+  .master input { width: 64px; }
+  .master .meter { width: 44px; }
+  .save-state { min-width: 58px; }
+  .cpu { min-width: 46px; }
+}
+@media (max-width: 1260px) {
+  #topbar .center { order: 1; flex-basis: 100%; justify-content: center; }
+}

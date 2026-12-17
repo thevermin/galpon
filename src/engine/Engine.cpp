@@ -228,15 +228,16 @@ juce::Result Engine::saveSong (const juce::File& target)
     if (folder == juce::File())
         return juce::Result::fail ("No hay carpeta para guardar");
 
-    if (folder != songFolder)
-    {
-        // "Guardar como": bring the recordings along
-        folder.createDirectory();
-        if (getAudioFolder().isDirectory())
-            getAudioFolder().copyDirectoryTo (folder.getChildFile ("Audio"));
-    }
-    folder.createDirectory();
-    folder.getChildFile ("Audio").createDirectory();
+    const auto audio = folder.getChildFile ("Audio");
+    const auto source = getAudioFolder();
+    const bool copyAudio = folder != songFolder && source.isDirectory();
+    if (copyAudio && (folder == source || folder.isAChildOf (source)))
+        return juce::Result::fail ("Elige una carpeta fuera de Audio para guardar la copia");
+
+    if (auto result = audio.createDirectory(); result.failed())
+        return result;
+    if (copyAudio && ! source.copyDirectoryTo (audio))
+        return juce::Result::fail ("No se pudo copiar el audio a " + audio.getFullPathName());
 
     auto* root = new juce::DynamicObject();
     {
@@ -318,7 +319,7 @@ juce::Result Engine::saveSong (const juce::File& target)
     auto file = folder.getChildFile ("project.json");
     auto temp = folder.getChildFile ("project.json.tmp");
     // keep the previous version: if something ever goes wrong with a save, the song is still there
-    if (file.existsAsFile() && juce::JSON::parse (file).isObject())
+    if (file.existsAsFile() && getOrDefault (juce::JSON::parse (file), "app", "").toString() == "Galpon")
         file.copyFileTo (folder.getChildFile ("project.backup.json"));
     if (! temp.replaceWithText (json) || ! temp.moveFileTo (file))
         return juce::Result::fail ("No se pudo escribir " + file.getFullPathName());

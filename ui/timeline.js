@@ -8,6 +8,7 @@
   G.ppb = 28;                  // pixels per beat
   G.sel = { trackId: 0, clipId: 0 };
   const waveCache = new Map();
+  let waveGeneration = 0;
 
   T.bpb = () => (G.state ? G.state.song.sigNum * 4 / G.state.song.sigDen : 4);
 
@@ -19,11 +20,20 @@
   };
   T.meterAt = (beat) => { const l = meters(); let m = l[0]; for (const x of l) if (x.beat <= beat + 1e-6) m = x; return m; };
   T.bpbAt = (beat) => { const m = T.meterAt(beat); return m.num * 4 / m.den; };
+  // Engine snapshots replace the tempo array. Sort once per snapshot, never per pixel.
+  let tempoSource, sortedTempos = [];
+  function tempos(song) {
+    if (tempoSource !== song.tempoChanges) {
+      tempoSource = song.tempoChanges;
+      sortedTempos = (tempoSource || []).slice().sort((a, b) => a.beat - b.beat);
+    }
+    return sortedTempos;
+  }
   T.bpmAt = (beat) => {
     const s = G.state ? G.state.song : null;
     if (!s) return 120;
     let bpm = s.bpm;
-    for (const t of (s.tempoChanges || []).slice().sort((a, b) => a.beat - b.beat)) if (t.beat <= beat + 1e-6) bpm = t.bpm;
+    for (const t of tempos(s)) if (t.beat <= beat + 1e-6) bpm = t.bpm;
     return bpm;
   };
   /** Seconds from the start of the song to `beat`, following the tempo changes (like the engine). */
@@ -32,7 +42,7 @@
     if (!s) return beat * 0.5;
     let bpm = s.bpm, at = 0, sec = 0;
     if (beat <= 0) return beat * 60 / bpm;
-    for (const t of (s.tempoChanges || []).slice().sort((a, b) => a.beat - b.beat)) {
+    for (const t of tempos(s)) {
       if (t.beat >= beat) break;
       sec += (t.beat - at) * 60 / bpm; at = t.beat; bpm = t.bpm;
     }
@@ -897,13 +907,13 @@
         if (!wave || !wave.peaks) return;
         const peaks = wave.peaks, total = wave.samples;
         const sr = wave.sampleRate, t0 = T.secondsAt(c.start);
-        const mid = h / 2;
+        const mid = h / 2, gain = Math.pow(10, (c.gainDb || 0) / 20);
         g.globalAlpha = 0.9;
         for (let x = 0; x < w; x++) {
           const sample = c.offsetSamples + (T.secondsAt(c.start + x / G.ppb) - t0) * sr;
           const idx = Math.floor(sample / total * peaks.length);
           if (idx < 0 || idx >= peaks.length) continue;
-          const v = peaks[idx] * Math.pow(10, (c.gainDb || 0) / 20);
+          const v = peaks[idx] * gain;
           // the same scale as while recording (square root: closer to how loud it sounds). In a straight
           // line a guitar plugged straight into the interface (peaks around -20 dB) looked almost empty
           const a = Math.min(mid, Math.sqrt(v) * mid);
@@ -911,12 +921,21 @@
         }
       };
       const key = c.audioFile;
-      if (waveCache.has(key)) draw(waveCache.get(key));
-      else G.call('getWaveform', { file: c.audioFile, points: 4000 }).then((r) => { if (r && r.ok) { waveCache.set(key, r.data); draw(r.data); } });
+      if (!waveCache.has(key)) {
+        const generation = waveGeneration;
+        const request = G.call('getWaveform', { file: key, points: 4000 }).then(r => {
+          if (generation !== waveGeneration) return;
+          if (r && r.ok) return r.data;
+          if (waveCache.get(key) === request) waveCache.delete(key);
+        });
+        waveCache.set(key, request);
+        if (waveCache.size > 128) waveCache.delete(waveCache.keys().next().value);
+      }
+      waveCache.get(key).then(wave => { if (canvas.isConnected) draw(wave); });
     }
   }
 
-  T.forgetWaveforms = () => waveCache.clear();
+  T.forgetWaveforms = () => { waveGeneration++; waveCache.clear(); };
 
   // ------------------------------------------------------------------ selection
   T.select = function (trackId, clipId) {
@@ -1046,10 +1065,12 @@
     const scroll = $('#tracks-scroll');
     const w = $('#ruler-scroll').clientWidth;
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = w * dpr; canvas.height = 34 * dpr;
-    canvas.style.width = w + 'px';
+    const width = Math.round(w * dpr), height = Math.round(34 * dpr);
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    if (canvas.style.width !== w + 'px') canvas.style.width = w + 'px';
     const g = canvas.getContext('2d');
-    g.scale(dpr, dpr);
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, 34);
     const off = scroll.scrollLeft;
     const bpb = T.bpb();

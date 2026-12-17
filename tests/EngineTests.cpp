@@ -1163,6 +1163,16 @@ static void testRecordingSafety()
         auto r = t.engine.loadSong (t.engine.songFolder);
         CHECK (r.wasOk() && t.engine.song.tracks.size() == 1, "un archivo de canción dañado se abre desde la copia anterior");
     }
+    {
+        TestEngine t;
+        const auto original = t.engine.songFolder;
+        const auto dest = t.root.getChildFile ("Destino.galpon");
+        dest.createDirectory();
+        dest.getChildFile ("Audio").replaceWithText ("ocupado");
+        CHECK (t.engine.saveSong (dest).failed() && t.engine.songFolder == original
+               && ! dest.getChildFile ("project.json").exists(), "guardar como falla si Audio no es una carpeta");
+        CHECK (t.engine.saveSong (original.getChildFile ("Audio/Copia")).failed(), "evita copiar Audio dentro de sí misma");
+    }
     // 8. The buffer between audio and disk never blocks: if it overflows, it's counted
     {
         juce::TimeSliceThread stalled ("stalled");      // never started: a disk that doesn't answer
